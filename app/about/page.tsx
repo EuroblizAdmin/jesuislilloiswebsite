@@ -61,6 +61,9 @@ export default function AboutPage() {
                 <p className="text-lg text-muted-foreground leading-relaxed mb-6">
                   {t.aboutPage.content.p2}
                 </p>
+                <p className="text-lg text-muted-foreground leading-relaxed mb-6">
+                  {t.aboutPage.content.p3}
+                </p>
               </div>
 
               {/* Stats/Highlights */}
