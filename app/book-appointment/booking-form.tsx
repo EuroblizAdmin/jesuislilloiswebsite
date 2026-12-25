@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Navbar } from "@/components/navbar"
 import { Footer } from "@/components/footer"
 import { useLanguage } from "@/contexts/language-context"
@@ -16,27 +16,37 @@ import { format } from "date-fns"
 import { CalendarIcon, Clock, CheckCircle2, User, Mail, Phone, MessageSquare } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { createBookingSchema, toDateString, TIME_SLOTS, type BookingField } from "@/lib/booking-schema"
 
-const timeSlots = [
-  "09:00 AM", "10:00 AM", "11:00 AM", "12:00 PM",
-  "01:00 PM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM"
-]
+const timeSlots = TIME_SLOTS
 
-export default function BookAppointmentPage() {
-  const { t } = useLanguage()
+type FieldErrors = Partial<Record<BookingField, string>>
+
+export interface ExpeditionOption {
+  slug: string
+  title_en: string
+  title_fr: string
+  tagline_en: string
+  tagline_fr: string
+}
+
+export function BookingForm({ expeditions }: { expeditions: ExpeditionOption[] }) {
+  const { t, language } = useLanguage()
   const [date, setDate] = useState<Date>()
   const [selectedService, setSelectedService] = useState("")
   const [selectedTime, setSelectedTime] = useState("")
   const [isSubmitted, setIsSubmitted] = useState(false)
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState("")
+  const [honeypot, setHoneypot] = useState("")
+  const loadedAt = useRef(Date.now())
 
-  const services = [
-    { value: "adventure-tours", label: t.bookingPage.form.service.options.adventure, price: "$1,299 - $2,499" },
-    { value: "cultural-expeditions", label: t.bookingPage.form.service.options.cultural, price: "$999 - $1,999" },
-    { value: "photography-tours", label: t.bookingPage.form.service.options.photography, price: "$1,199 - $2,299" },
-    { value: "trekking-expeditions", label: t.bookingPage.form.service.options.trekking, price: "$1,499 - $2,999" },
-    { value: "coastal-tours", label: t.bookingPage.form.service.options.coastal, price: "$1,099 - $2,199" },
-    { value: "expedition-planning", label: t.bookingPage.form.service.options.planning, price: "From $299" },
-  ]
+  const services = expeditions.map(exp => ({
+    value: exp.slug,
+    label: language === "fr" ? exp.title_fr || exp.title_en : exp.title_en,
+    tagline: language === "fr" ? exp.tagline_fr || exp.tagline_en : exp.tagline_en,
+  }))
 
   const [formData, setFormData] = useState({
     firstName: "",
@@ -47,20 +57,73 @@ export default function BookAppointmentPage() {
     message: "",
   })
 
+  const clearError = (field: keyof FieldErrors) =>
+    setErrors(prev => (prev[field] ? { ...prev, [field]: undefined } : prev))
+
   const handleInputChange = (field: string, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }))
+    clearError(field as keyof FieldErrors)
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    // Here you would typically send the data to your backend
-    console.log({
-      ...formData,
-      service: selectedService,
-      date: date,
-      time: selectedTime,
-    })
-    setIsSubmitted(true)
+  const buildPayload = () => ({
+    ...formData,
+    service: selectedService || undefined,
+    date: date ? toDateString(date) : undefined, // yyyy-MM-dd, no timezone shift
+    time: selectedTime || undefined,
+  })
+
+  const validate = (): FieldErrors => {
+    const result = createBookingSchema({
+      expeditionSlugs: expeditions.map(x => x.slug),
+      minDate: toDateString(new Date()),
+      messages: t.bookingPage.form.errors,
+    }).safeParse(buildPayload())
+    if (result.success) return {}
+    const out: FieldErrors = {}
+    for (const issue of result.error.issues) {
+      const key = issue.path[0] as BookingField
+      if (!out[key]) out[key] = issue.message
+    }
+    return out
+  }
+
+  const handleSubmit = async (ev: React.FormEvent) => {
+    ev.preventDefault()
+    if (isSubmitting) return
+    setSubmitError("")
+    const found = validate()
+    setErrors(found)
+    if (Object.keys(found).length > 0) {
+      document.getElementById(Object.keys(found)[0])?.focus()
+      return
+    }
+
+    setIsSubmitting(true)
+    try {
+      const res = await fetch("/api/book-appointment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...buildPayload(),
+          website: honeypot, // honeypot: must stay empty
+          elapsedMs: Date.now() - loadedAt.current, // time trap
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.ok) {
+        setIsSubmitted(true)
+      } else if (res.status === 400 && data.fields) {
+        setErrors(data.fields)
+      } else if (res.status === 429) {
+        setSubmitError(t.bookingPage.form.errors.tooMany)
+      } else {
+        setSubmitError(t.bookingPage.form.errors.generic)
+      }
+    } catch {
+      setSubmitError(t.bookingPage.form.errors.generic)
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const selectedServiceDetails = services.find(s => s.value === selectedService)
@@ -156,44 +219,52 @@ export default function BookAppointmentPage() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <form onSubmit={handleSubmit} className="space-y-6">
+                  <form onSubmit={handleSubmit} noValidate className="space-y-6">
                     {/* Service Selection */}
                     <div className="space-y-2">
                       <Label htmlFor="service" className="text-base flex items-center gap-2">
                         <CheckCircle2 className="w-4 h-4 text-primary" />
                         {t.bookingPage.form.service.label} *
                       </Label>
-                      <Select value={selectedService} onValueChange={setSelectedService} required>
-                        <SelectTrigger id="service" className="h-12">
-                          <SelectValue placeholder={t.bookingPage.form.service.placeholder} />
+                      <Select value={selectedService} onValueChange={(v) => { setSelectedService(v); clearError("service") }}>
+                        <SelectTrigger id="service" className="h-12 w-full data-[size=default]:h-12" aria-invalid={!!errors.service}>
+                          {/* Show only the title in the trigger so its height/width stay constant; the tagline is dropdown-only */}
+                          <SelectValue placeholder={t.bookingPage.form.service.placeholder}>
+                            <span className="truncate">{selectedServiceDetails?.label}</span>
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {services.map((service) => (
                             <SelectItem key={service.value} value={service.value}>
                               <div className="flex flex-col">
                                 <span>{service.label}</span>
-                                <span className="text-xs text-muted-foreground">{service.price}</span>
+                                {service.tagline && <span className="text-xs opacity-70">{service.tagline}</span>}
                               </div>
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
+                        {errors.service && <p className="text-sm text-destructive" role="alert">{errors.service}</p>}
                     </div>
 
                     {/* Date and Time */}
-                    <div className="grid md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label className="text-base flex items-center gap-2">
+                    <div className="grid md:grid-cols-2 gap-4 items-start">
+                      <div className="flex flex-col gap-2">
+                        <Label htmlFor="date" className="text-base flex items-center gap-2 h-6">
                           <CalendarIcon className="w-4 h-4 text-primary" />
                           {t.bookingPage.form.date.label} *
                         </Label>
                         <Popover>
                           <PopoverTrigger asChild>
                             <Button
+                              id="date"
+                              type="button"
                               variant="outline"
+                              aria-invalid={!!errors.date}
                               className={cn(
                                 "w-full h-12 justify-start text-left font-normal",
-                                !date && "text-muted-foreground"
+                                !date && "text-muted-foreground",
+                                errors.date && "border-destructive"
                               )}
                             >
                               <CalendarIcon className="mr-2 h-4 w-4" />
@@ -204,21 +275,22 @@ export default function BookAppointmentPage() {
                             <Calendar
                               mode="single"
                               selected={date}
-                              onSelect={setDate}
+                              onSelect={(d) => { setDate(d); clearError("date") }}
                               initialFocus
-                              disabled={(date) => date < new Date()}
+                              disabled={(d) => { const t0 = new Date(); t0.setHours(0, 0, 0, 0); return d < t0 }}
                             />
                           </PopoverContent>
                         </Popover>
+                        {errors.date && <p className="text-sm text-destructive" role="alert">{errors.date}</p>}
                       </div>
 
-                      <div className="space-y-2">
-                        <Label htmlFor="time" className="text-base flex items-center gap-2">
+                      <div className="flex flex-col gap-2">
+                        <Label htmlFor="time" className="text-base flex items-center gap-2 h-6">
                           <Clock className="w-4 h-4 text-primary" />
                           {t.bookingPage.form.time.label} *
                         </Label>
-                        <Select value={selectedTime} onValueChange={setSelectedTime} required>
-                          <SelectTrigger id="time" className="h-12">
+                        <Select value={selectedTime} onValueChange={(v) => { setSelectedTime(v); clearError("time") }}>
+                          <SelectTrigger id="time" className="h-12 w-full data-[size=default]:h-12" aria-invalid={!!errors.time}>
                             <SelectValue placeholder={t.bookingPage.form.time.placeholder} />
                           </SelectTrigger>
                           <SelectContent>
@@ -229,6 +301,7 @@ export default function BookAppointmentPage() {
                             ))}
                           </SelectContent>
                         </Select>
+                        {errors.time && <p className="text-sm text-destructive" role="alert">{errors.time}</p>}
                       </div>
                     </div>
 
@@ -248,8 +321,9 @@ export default function BookAppointmentPage() {
                             value={formData.firstName}
                             onChange={(e) => handleInputChange("firstName", e.target.value)}
                             className="h-12"
-                            required
+                            aria-invalid={!!errors.firstName}
                           />
+                          {errors.firstName && <p className="text-sm text-destructive" role="alert">{errors.firstName}</p>}
                         </div>
                         <div className="space-y-2">
                           <Label htmlFor="lastName">{t.bookingPage.form.lastName} *</Label>
@@ -259,8 +333,9 @@ export default function BookAppointmentPage() {
                             value={formData.lastName}
                             onChange={(e) => handleInputChange("lastName", e.target.value)}
                             className="h-12"
-                            required
+                            aria-invalid={!!errors.lastName}
                           />
+                          {errors.lastName && <p className="text-sm text-destructive" role="alert">{errors.lastName}</p>}
                         </div>
                       </div>
 
@@ -277,8 +352,9 @@ export default function BookAppointmentPage() {
                             value={formData.email}
                             onChange={(e) => handleInputChange("email", e.target.value)}
                             className="h-12"
-                            required
+                            aria-invalid={!!errors.email}
                           />
+                          {errors.email && <p className="text-sm text-destructive" role="alert">{errors.email}</p>}
                         </div>
                         <div className="space-y-2">
                           <Label htmlFor="phone" className="flex items-center gap-2">
@@ -292,15 +368,16 @@ export default function BookAppointmentPage() {
                             value={formData.phone}
                             onChange={(e) => handleInputChange("phone", e.target.value)}
                             className="h-12"
-                            required
+                            aria-invalid={!!errors.phone}
                           />
+                          {errors.phone && <p className="text-sm text-destructive" role="alert">{errors.phone}</p>}
                         </div>
                       </div>
 
                       <div className="space-y-2">
                         <Label htmlFor="guests">{t.bookingPage.form.guests.label} *</Label>
                         <Select value={formData.guests} onValueChange={(value) => handleInputChange("guests", value)}>
-                          <SelectTrigger id="guests" className="h-12">
+                          <SelectTrigger id="guests" className="h-12 w-full data-[size=default]:h-12" aria-invalid={!!errors.guests}>
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -311,6 +388,7 @@ export default function BookAppointmentPage() {
                             ))}
                           </SelectContent>
                         </Select>
+                        {errors.guests && <p className="text-sm text-destructive" role="alert">{errors.guests}</p>}
                       </div>
 
                       <div className="space-y-2">
@@ -324,13 +402,34 @@ export default function BookAppointmentPage() {
                           value={formData.message}
                           onChange={(e) => handleInputChange("message", e.target.value)}
                           className="min-h-32"
+                          maxLength={1000}
+                          aria-invalid={!!errors.message}
                         />
+                          {errors.message && <p className="text-sm text-destructive" role="alert">{errors.message}</p>}
                       </div>
                     </div>
 
+                    {/* Honeypot: hidden from people, bots fill it in */}
+                    <div aria-hidden="true" className="absolute -left-[9999px] h-0 w-0 overflow-hidden">
+                      <label htmlFor="website">Website</label>
+                      <input
+                        id="website"
+                        name="website"
+                        type="text"
+                        tabIndex={-1}
+                        autoComplete="off"
+                        value={honeypot}
+                        onChange={(e) => setHoneypot(e.target.value)}
+                      />
+                    </div>
+
+                    {submitError && (
+                      <p className="text-sm text-destructive text-center" role="alert">{submitError}</p>
+                    )}
+
                     {/* Submit Button */}
-                    <Button type="submit" size="lg" className="w-full h-12 text-base">
-                      {t.bookingPage.form.submit}
+                    <Button type="submit" size="lg" className="w-full h-12 text-base" disabled={isSubmitting}>
+                      {isSubmitting ? "..." : t.bookingPage.form.submit}
                     </Button>
 
                     <p className="text-xs text-muted-foreground text-center">
@@ -354,7 +453,7 @@ export default function BookAppointmentPage() {
                       <div className="pb-4 border-b border-border">
                         <p className="text-sm text-muted-foreground mb-1">{t.bookingPage.summary.service}</p>
                         <p className="font-bold text-lg">{selectedServiceDetails?.label}</p>
-                        <p className="text-sm text-primary">{selectedServiceDetails?.price}</p>
+                        <p className="text-sm text-primary">{selectedServiceDetails?.tagline}</p>
                       </div>
 
                       {date && (

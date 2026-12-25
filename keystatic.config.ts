@@ -1,13 +1,16 @@
 import { config, fields, collection } from '@keystatic/core';
 
 export default config({
-  storage: {
-    kind: 'github',
-    repo: {
-      owner: process.env.NEXT_PUBLIC_GITHUB_OWNER!,
-      name: process.env.NEXT_PUBLIC_GITHUB_REPO!,
-    },
-  },
+  storage:
+    process.env.NODE_ENV === 'development'
+      ? { kind: 'local' }
+      : {
+          kind: 'github',
+          repo: {
+            owner: process.env.NEXT_PUBLIC_GITHUB_OWNER!,
+            name: process.env.NEXT_PUBLIC_GITHUB_REPO!,
+          },
+        },
   ui: {
     brand: {
       name: 'Travel Blog CMS',

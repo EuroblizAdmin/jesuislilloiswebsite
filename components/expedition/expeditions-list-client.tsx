@@ -133,7 +133,7 @@ export function ExpeditionsListClient({ expeditions }: ExpeditionsListClientProp
 }
 
 {/* <Link
-    href="/_book-appointment"
+    href="/book-appointment"
     className="inline-flex items-center justify-center px-8 py-4 text-base font-medium text-white bg-primary rounded-lg hover:bg-primary/90 transition-colors"
   >
   {t.home.expedition.book}

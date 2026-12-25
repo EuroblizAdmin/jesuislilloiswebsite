@@ -149,9 +149,12 @@ export function Navbar() {
           <Link href="/blog" className="text-sm font-medium text-foreground/80 transition-colors hover:text-primary whitespace-nowrap">
             {t.navbar.blog}
           </Link>
-          {/* <Link href="/book-appointment" className="text-sm font-medium text-foreground/80 transition-colors hover:text-primary whitespace-nowrap">
+          <Link href="/store" className="text-sm font-medium text-foreground/80 transition-colors hover:text-primary whitespace-nowrap">
+            {t.navbar.store}
+          </Link>
+          <Link href="/book-appointment" className="text-sm font-medium text-foreground/80 transition-colors hover:text-primary whitespace-nowrap">
             {t.navbar.bookAppointment}
-          </Link> */}
+          </Link>
         </nav>
 
         {/* Right Side Actions */}
@@ -319,13 +322,20 @@ export function Navbar() {
             >
               {t.navbar.blog}
             </Link>
-            {/* <Link
+            <Link
+              href="/store"
+              className="px-4 py-3 text-sm font-medium text-foreground/80 hover:bg-secondary rounded-md transition-colors"
+              onClick={() => setIsMobileMenuOpen(false)}
+            >
+              {t.navbar.store}
+            </Link>
+            <Link
               href="/book-appointment"
               className="px-4 py-3 text-sm font-medium text-foreground/80 hover:bg-secondary rounded-md transition-colors"
               onClick={() => setIsMobileMenuOpen(false)}
             >
               {t.navbar.bookAppointment}
-            </Link> */}
+            </Link>
 
             {/* Mobile Language Switcher */}
             <div className="mt-4 pt-4 border-t">
